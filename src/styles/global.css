@@ -1199,7 +1199,18 @@ html:has(dialog[open]) .cursor {
 /* ---- закреплённая сцена ---- */
 
 .xp-on .xp-scroll {
-  height: 540vh;
+  height: 100vh;
+}
+
+/* дорожки можно тянуть мышью — перемотка таймлайна */
+.xp-on .xp-panel {
+  cursor: grab;
+  touch-action: pan-y;
+  user-select: none;
+}
+
+.xp-on .xp-panel.is-drag {
+  cursor: grabbing;
 }
 
 .xp-on .xp-stage {

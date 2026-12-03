@@ -272,7 +272,7 @@ const dateRu = (iso: string) =>
             <div class="wrap xp-bar" aria-hidden="true">
               <span class="xp-comp">COMP · experience_{TL_FROM}–{TL_TO - 1}</span>
               <span class="xp-tc" data-xp-tc>{TL_FROM}.01</span>
-              <span class="xp-pct"><span data-xp-pct>0%</span> · <span data-xp-hint>листайте ↓ или жмите пробел</span></span>
+              <span class="xp-pct"><span data-xp-pct>0%</span> · <span data-xp-hint>пробел — пауза · тяните дорожки</span></span>
             </div>
             <div class="wrap xp-cards">
               <ol class="xp-list">
@@ -712,8 +712,9 @@ const dateRu = (iso: string) =>
         });
       }
 
-      // «Опыт»: таймлайн в духе After Effects. Секция закреплена (sticky), колесо не перехватывается:
-      // прогресс прокрутки обёртки 0–1 → «текущий год» 2011–2026, дорожки едут под неподвижным плейхедом.
+      // «Опыт»: таймлайн в духе After Effects. Секция высотой в экран, страница листается мимо неё свободно.
+      // Таймлайн сам проигрывается, пока секция на экране: прогресс 0–1 → «текущий год» 2011–2026,
+      // дорожки едут под неподвижным плейхедом. Пробел — пауза, дорожки можно тянуть мышью.
       // Только на экранах от 760px и без reduced motion; иначе остаётся обычный вертикальный список.
       {
         const sec = document.querySelector<HTMLElement>('[data-xp]');
@@ -742,9 +743,8 @@ const dateRu = (iso: string) =>
           const Y0 = 2011;
           const YEND = 2027 - 1e-4; // к концу секции таймкод показывает 2026.12
           // Время идёт равномерно по кадрам, а не по годам: от кадра до кадра Render View
-          // (и от последнего кадра до конца) — одинаковый отрезок прокрутки и автоплея.
+          // (и от последнего кадра до конца) — одинаковое время.
           // Между двумя кадрами годы идут линейно, поэтому в «пустые» годы плейхед едет быстрее.
-          const SHOT_VH = 33; // прокрутка на один кадр
           const SHOT_MS = 1130; // время на кадр в автоплее: ~0,55 с рендер + ~0,55 с готовая картинка
           const knots = [
             ...new Set([
@@ -762,8 +762,15 @@ const dateRu = (iso: string) =>
             const i = Math.min(SHOTS - 1, Math.floor(u));
             return knots[i] + (u - i) * (knots[i + 1] - knots[i]);
           };
+          // и обратно: год → прогресс (для перетаскивания дорожек)
+          const toProg = (year: number) => {
+            if (year <= knots[0]) return 0;
+            for (let i = 0; i < SHOTS; i++)
+              if (year < knots[i + 1]) return (i + (year - knots[i]) / (knots[i + 1] - knots[i])) / SHOTS;
+            return 1;
+          };
           const cardsEl = sec.querySelector<HTMLElement>('.xp-cards')!;
-          let ppy = 200, playX = 0, total = 1, raf = 0, on = false;
+          let ppy = 200, playX = 0, prog = 0, raf = 0, on = false;
           let lastTc = '', lastPct = -1, doneCount = 0, activeKey = '';
 
           const measure = () => {
@@ -772,8 +779,6 @@ const dateRu = (iso: string) =>
             panel.style.setProperty('--ppy', `${ppy}px`);
             playX = Math.round(w * 0.3);
             head.style.transform = `translateX(${playX}px)`;
-            scroller.style.height = `calc(100vh + ${SHOTS * SHOT_VH}vh)`;
-            total = Math.max(1, scroller.offsetHeight - innerHeight);
             // окно Render View — 4:3 по всей доступной высоте (40px — шапка окна, 2px — рамка),
             // но не шире половины ряда, чтобы главной оставалась карточка
             const rvH = cardsEl.clientHeight - 42;
@@ -961,8 +966,7 @@ const dateRu = (iso: string) =>
 
           const frame = () => {
             raf = 0;
-            const r = scroller.getBoundingClientRect();
-            const p = Math.min(1, Math.max(0, -r.top / total));
+            const p = prog;
             const year = toYear(p);
             tracks.style.transform = `translate3d(${(playX - (year - Y0) * ppy).toFixed(1)}px,0,0)`;
 
@@ -982,85 +986,96 @@ const dateRu = (iso: string) =>
             }
             setActive(year);
             renderAt(year);
-            autoCheck(r, p);
+            autoCheck(scroller.getBoundingClientRect());
           };
 
           const request = () => (raf ||= requestAnimationFrame(frame));
 
-          // Автопроигрывание, как в After Effects: когда сцена закрепляется при прокрутке вниз,
-          // страница сама докручивает таймлайн до конца (SHOT_MS на каждый кадр Render View).
-          // Пробел — пауза/дальше; колесо, клавиши, тач или клик — стоп, дальше листаете сами.
-          // Подсказка — на курсоре (над сценой) и в строке сверху. Снова само запустится,
-          // только если уйти из секции и вернуться.
+          // Автопроигрывание, как в After Effects: пока секция почти целиком на экране, таймлайн идёт сам
+          // (SHOT_MS на каждый кадр Render View); ушла с экрана — встаёт. Пробел — пауза/дальше,
+          // в конце — заново. Дорожки можно тянуть мышью: это перемотка, после неё автоплей на паузе.
+          // Секция ушла с экрана целиком — в следующий раз таймлайн доиграет (или начнёт заново, если дошёл до конца).
           const FULL_MS = SHOT_MS * SHOTS;
           const stage = sec.querySelector<HTMLElement>('.xp-stage')!;
           const cursorLabel = document.querySelector<HTMLElement>('.cursor-label');
-          let play = 0, playT0 = 0, autoDone = false, lastY = scrollY;
-          const setHint = (playing: boolean) => {
-            hintEl.textContent = playing ? 'пробел — пауза · колесо — листать самому' : HINT;
-            const atEnd = !playing && scroller.getBoundingClientRect().bottom <= innerHeight + 2;
-            stage.dataset.cursor = playing ? 'Пробел — пауза' : atEnd ? 'Листайте ↓' : 'Пробел — дальше';
+          let play = 0, lastT = 0, paused = false, drag: { x: number; year: number; id: number } | null = null;
+          const setHint = () => {
+            const atEnd = prog >= 1;
+            hintEl.textContent = play ? 'пробел — пауза · тяните дорожки' : atEnd ? 'пробел — заново' : 'пробел — дальше · тяните дорожки';
+            stage.dataset.cursor = play ? 'Пробел — пауза' : atEnd ? 'Пробел — заново' : 'Пробел — дальше';
             // подпись курсора обновляется на движении мыши; если мышь стоит над сценой — меняем сразу
-            if (cursorLabel && stage.matches(':hover')) cursorLabel.textContent = stage.dataset.cursor;
+            if (cursorLabel && stage.matches(':hover') && !panel.matches(':hover')) cursorLabel.textContent = stage.dataset.cursor;
           };
-          const pinned = (r = scroller.getBoundingClientRect()) => r.top <= 1 && r.bottom >= innerHeight - 1;
+          // секция почти целиком на экране — таймлайн можно проигрывать
+          const inView = (r = scroller.getBoundingClientRect()) => r.top < innerHeight * 0.35 && r.bottom > innerHeight * 0.65;
           const stop = () => {
             if (!play) return;
             cancelAnimationFrame(play);
             play = 0;
-            delete document.documentElement.dataset.autoplay;
-            setHint(false);
+            setHint();
           };
           const start = () => {
-            const from = scrollY;
-            const to = scroller.getBoundingClientRect().top + scrollY + total;
-            if (to - from < 2) return false;
-            const dur = Math.max(600, (FULL_MS * (to - from)) / total);
-            playT0 = performance.now();
-            // инерционный скролл (Lenis) на время автопрокрутки отдаёт колесо странице и гасит свой разгон
-            document.documentElement.dataset.autoplay = '';
-            (window as unknown as { lenis?: { scrollTo: (t: number, o: object) => void } }).lenis?.scrollTo(from, { immediate: true, force: true });
-            setHint(true);
+            if (play) return;
+            if (prog >= 1) prog = 0;
+            lastT = 0;
             const step = (now: number) => {
-              const k = Math.min(1, (now - playT0) / dur);
-              // ровная скорость с коротким разгоном и торможением по краям (3% пути),
-              // чтобы в середине таймлайна кадры не пролетали вдвое быстрее
-              const A = 0.03, D = 2 * A * (1 - A);
-              const e = k < A ? (k * k) / D : k > 1 - A ? 1 - ((1 - k) * (1 - k)) / D : (k - A / 2) / (1 - A);
-              scrollTo({ top: from + (to - from) * e, behavior: 'instant' });
-              if (k < 1) play = requestAnimationFrame(step);
+              const dt = lastT ? Math.min(100, now - lastT) : 0;
+              lastT = now;
+              prog = Math.min(1, prog + dt / FULL_MS);
+              frame();
+              if (prog < 1 && play) play = requestAnimationFrame(step);
               else stop();
             };
             play = requestAnimationFrame(step);
-            return true;
+            setHint();
           };
-          // вызывается из frame(): запуск при входе в сцену сверху, сброс — когда секция ушла с экрана
-          const autoCheck = (r: DOMRect, p: number) => {
-            const down = scrollY > lastY;
-            lastY = scrollY;
-            if (r.bottom < 0 || r.top > innerHeight) autoDone = false;
-            else if (!autoDone && !play && down && pinned(r) && p < 0.5) {
-              autoDone = true;
+          // вызывается из frame(): запуск, когда секция на экране, стоп и сброс — когда ушла
+          const autoCheck = (r: DOMRect) => {
+            if (r.bottom < 0 || r.top > innerHeight) {
+              stop();
+              paused = false;
+              if (prog >= 1) {
+                prog = 0;
+                request();
+              }
+            } else if (inView(r)) {
+              if (!play && !paused && !drag && prog < 1) start();
+            } else stop();
+          };
+          const onKey = (e: KeyboardEvent) => {
+            if (e.code !== 'Space') return;
+            if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+            if ((e.target as HTMLElement).closest('input, textarea, select, button, a, [contenteditable], dialog')) return;
+            if (!inView()) return;
+            e.preventDefault();
+            if (play) {
+              paused = true;
+              stop();
+            } else {
+              paused = false;
               start();
             }
           };
-          // инерция колеса/тачпада, которая докатила до сцены, не должна сразу гасить автоплей
-          const onWheel = (e: WheelEvent) => {
-            if (play && (e.deltaY < 0 || performance.now() - playT0 > 700)) stop();
+          // перемотка: дорожки тянутся за мышью, как в After Effects (влево — вперёд по времени)
+          const onDown = (e: PointerEvent) => {
+            if (e.button > 0) return;
+            drag = { x: e.clientX, year: toYear(prog), id: e.pointerId };
+            paused = true;
+            stop();
+            panel.setPointerCapture(e.pointerId);
+            panel.classList.add('is-drag');
+            e.preventDefault();
           };
-          const onKey = (e: KeyboardEvent) => {
-            if (e.code !== 'Space') {
-              if (play && /^(Arrow|Page|Home|End)/.test(e.key)) stop();
-              return;
-            }
-            if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
-            if ((e.target as HTMLElement).closest('input, textarea, select, button, a, [contenteditable], dialog')) return;
-            if (play) {
-              e.preventDefault();
-              stop();
-            } else if (pinned() && start()) {
-              e.preventDefault();
-            }
+          const onMove = (e: PointerEvent) => {
+            if (!drag || e.pointerId !== drag.id) return;
+            prog = toProg(drag.year - (e.clientX - drag.x) / ppy);
+            request();
+          };
+          const onUp = (e: PointerEvent) => {
+            if (!drag || e.pointerId !== drag.id) return;
+            drag = null;
+            panel.classList.remove('is-drag');
+            setHint();
           };
           const onResize = () => {
             measure();
@@ -1071,7 +1086,10 @@ const dateRu = (iso: string) =>
             if (on) return;
             on = true;
             sec.classList.add('xp-on');
-            setHint(false);
+            prog = 0;
+            paused = false;
+            panel.dataset.cursor = 'Тянуть ↔';
+            setHint();
             activeKey = '';
             doneCount = 0;
             rvReset();
@@ -1080,9 +1098,10 @@ const dateRu = (iso: string) =>
             addEventListener('scroll', request, { passive: true });
             addEventListener('resize', onResize, { passive: true });
             addEventListener('keydown', onKey);
-            addEventListener('wheel', onWheel, { passive: true });
-            addEventListener('touchstart', stop, { passive: true });
-            addEventListener('pointerdown', stop, { passive: true });
+            panel.addEventListener('pointerdown', onDown);
+            panel.addEventListener('pointermove', onMove);
+            panel.addEventListener('pointerup', onUp);
+            panel.addEventListener('pointercancel', onUp);
           };
 
           const disable = () => {
@@ -1090,12 +1109,14 @@ const dateRu = (iso: string) =>
             on = false;
             sec.classList.remove('xp-on');
             delete stage.dataset.cursor;
+            delete panel.dataset.cursor;
             removeEventListener('scroll', request);
             removeEventListener('resize', onResize);
             removeEventListener('keydown', onKey);
-            removeEventListener('wheel', onWheel);
-            removeEventListener('touchstart', stop);
-            removeEventListener('pointerdown', stop);
+            panel.removeEventListener('pointerdown', onDown);
+            panel.removeEventListener('pointermove', onMove);
+            panel.removeEventListener('pointerup', onUp);
+            panel.removeEventListener('pointercancel', onUp);
             stop();
             cancelAnimationFrame(raf);
             raf = 0;
@@ -1103,7 +1124,6 @@ const dateRu = (iso: string) =>
             keys.forEach((k) => k.el.classList.remove('is-done'));
             rvReset();
             tracks.style.transform = '';
-            scroller.style.height = '';
           };
 
           const sync = () => (mq.matches ? enable() : disable());
